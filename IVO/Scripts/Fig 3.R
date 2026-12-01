@@ -293,3 +293,73 @@ Prophom_p <- Prophom_p + theme(legend.position = "none") + annotate("text", x = 
 Countdel_p <- Countdel_p + annotate("text", x = -Inf, y = Inf, label = "A", hjust = -0.1, vjust = 1.1, size = 15)
 combined_plot_p <- Countdel_p / Prophom_p
 combined_plot_p
+
+# ==============================================================================
+# SECTION 9: SENSITIVITY CHECK — SOURCE ISOLINE & DONOR LINE RANDOM EFFECTS
+# ==============================================================================
+# Test whether adding source_isoline and donor_line as random intercepts improves
+# model fit or alters treatment estimates for deleterious SNP counts and proportions.
+
+# Build population -> source_isoline & donor_line lookup from IvO.csv
+ivo <- read.csv("IvO.csv", stringsAsFactors = FALSE)
+
+pop_map <- ivo %>%
+  distinct(ID, Isoline, Treatment, Rescuer, Rescue) %>%
+  mutate(
+    pop_num = sprintf("%02d", ID),
+    donor_line = case_when(
+      !is.na(Rescuer) ~ Rescuer,
+      Treatment == "C" ~ paste0("NoDonor_pop", pop_num),
+      TRUE ~ paste0("Other_", pop_num)
+    )
+  ) %>%
+  dplyr::select(pop_num, source_isoline = Isoline, donor_line)
+
+# Join source_isoline and donor_line onto merged_snps
+merged_snps_chk <- merged_snps %>%
+  left_join(pop_map, by = c("population" = "pop_num")) %>%
+  mutate(
+    source_isoline = ifelse(is.na(source_isoline), as.character(population), source_isoline),
+    donor_line     = ifelse(is.na(donor_line),     as.character(population), donor_line),
+    population     = factor(population),
+    source_isoline = factor(source_isoline),
+    donor_line     = factor(donor_line)
+  )
+
+# Compare count models (nbinom1) with and without source_isoline and donor_line
+m_cnt_0 <- glmmTMB(
+  Total_Del_SNPs ~ Treatment + indvcover + (1 | population),
+  family = nbinom1,
+  data = merged_snps_chk
+)
+
+m_cnt_1 <- glmmTMB(
+  Total_Del_SNPs ~ Treatment + indvcover + (1 | population) +
+    (1 | source_isoline) + (1 | donor_line),
+  family = nbinom1,
+  data = merged_snps_chk
+)
+
+anova(m_cnt_0, m_cnt_1)
+VarCorr(m_cnt_1)
+summary(m_cnt_1)$coefficients$cond
+pairs(emmeans(m_cnt_1, ~ Treatment))
+
+# Compare homozygous deleterious proportion models (Beta) with and without random effects
+m_prop_0 <- glmmTMB(
+  prophomdel ~ Treatment + indvcover + (1 | population),
+  family = beta_family(link = "logit"),
+  data = merged_snps_chk
+)
+
+m_prop_1 <- glmmTMB(
+  prophomdel ~ Treatment + indvcover + (1 | population) +
+    (1 | source_isoline) + (1 | donor_line),
+  family = beta_family(link = "logit"),
+  data = merged_snps_chk
+)
+
+anova(m_prop_0, m_prop_1)
+VarCorr(m_prop_1)
+summary(m_prop_1)$coefficients$cond
+pairs(emmeans(m_prop_1, ~ Treatment))
