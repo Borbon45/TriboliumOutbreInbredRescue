@@ -216,3 +216,47 @@ plot1 <- F_Inbred_sig + geom_signif(
   tip_length = -0.03,                                               # Downward-pointing bracket ticks
   textsize = 6,
   vjust = 0.5)
+
+# ==============================================================================
+# SECTION 6: SENSITIVITY CHECK — SOURCE ISOLINE & DONOR LINE RANDOM EFFECTS
+# ==============================================================================
+# Check whether adding source_isoline and donor_line as random intercepts improves
+# model fit or changes pairwise treatment estimates for inbreeding coefficient (F)
+
+# Extract population-level mapping from IvO.csv
+ivo <- read.csv("IvO.csv", stringsAsFactors = FALSE)
+
+pop_map <- ivo %>%
+  distinct(ID, Isoline, Treatment, Rescuer, Rescue) %>%
+  mutate(
+    pop_num = sprintf("%02d", ID),
+    donor_line = case_when(
+      !is.na(Rescuer) ~ Rescuer,
+      Treatment == "C" ~ paste0("NoDonor_pop", pop_num),
+      TRUE ~ paste0("Other_", pop_num)
+    )
+  ) %>%
+  dplyr::select(pop_num, source_isoline = Isoline, donor_line)
+
+# Join source_isoline and donor_line onto grhet
+grhet_chk <- grhet %>%
+  mutate(pop_code = sub("^0+", "", population)) %>% # Optional helper if needed
+  left_join(pop_map, by = c("population" = "pop_num")) %>%
+  mutate(
+    source_isoline = ifelse(is.na(source_isoline), as.character(population), source_isoline),
+    donor_line     = ifelse(is.na(donor_line),     as.character(population), donor_line),
+    population     = factor(population),
+    source_isoline = factor(source_isoline),
+    donor_line     = factor(donor_line)
+  )
+
+# Fit baseline and expanded LMMs for genomic inbreeding coefficient (F)
+m_f_0 <- lmer(F ~ treatment + (1 | population), data = grhet_chk)
+m_f_1 <- lmer(F ~ treatment + (1 | population) + (1 | source_isoline) + (1 | donor_line),
+              data = grhet_chk)
+
+# Compare model fit, variance components, fixed effects, and post-hoc contrasts
+anova(m_f_0, m_f_1)
+VarCorr(m_f_1)
+summary(m_f_1)$coefficients
+pairs(emmeans(m_f_1, ~ treatment), adjust = "tukey")
